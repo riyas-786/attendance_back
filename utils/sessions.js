@@ -46,6 +46,22 @@ function recompute(rec) {
   return rec;
 }
 
+// Double duty is offered only when one duty was completed (checked out) and the person then checked in again.
+// "One duty" = the shift length (or the paid hours of a day when there is no shift end), with 1 hour of leeway,
+// so coming back from a lunch break does not count. Staying on without checking out does not count either.
+function canDoubleDuty(rec, shift, payHoursPerDay) {
+  const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  let duty = (Number(payHoursPerDay) > 0 ? Number(payHoursPerDay) : 8) * 60;
+  if (shift && shift.workStart && shift.workEnd) duty = (toMin(shift.workEnd) - toMin(shift.workStart) + 1440) % 1440 || 1440;
+  const need = Math.max(60, duty - 60);
+  let done = 0; // minutes checked out so far
+  return (rec.sessions || []).some((x) => {
+    if (done >= need) return true; // a check-in after a completed duty
+    if (x.out) done += (new Date(x.out) - new Date(x.in)) / 60000;
+    return false;
+  });
+}
+
 // Seconds the person still has to wait before the next check-in/out is accepted (0 = go ahead)
 function secondsToWait(rec, now = new Date()) {
   const last = rec.sessions[rec.sessions.length - 1];
@@ -56,7 +72,7 @@ function secondsToWait(rec, now = new Date()) {
 
 // Read-only list of {in, out} for reports (works for old and new records)
 function listSessions(rec) {
-  if (rec.sessions && rec.sessions.length) return rec.sessions.map((x) => ({ in: x.in, out: x.out }));
+  if (rec.sessions && rec.sessions.length) return rec.sessions.map((x) => ({ in: x.in, out: x.out, outMethod: x.outMethod }));
   return rec.checkIn ? [{ in: rec.checkIn, out: rec.checkOut }] : [];
 }
 
@@ -83,5 +99,5 @@ const mapUrl = (loc) =>
 
 module.exports = {
   MAX_SESSIONS_PER_DAY, MIN_SECONDS_BETWEEN_ACTIONS, normalize, openSession, recompute, secondsToWait,
-  listSessions, detailSessions, placeText, mapUrl, plain,
+  listSessions, detailSessions, canDoubleDuty, placeText, mapUrl, plain,
 };

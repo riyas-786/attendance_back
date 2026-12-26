@@ -1,7 +1,7 @@
 const express = require('express');
 const Leave = require('../models/Leave');
 const Attendance = require('../models/Attendance');
-const { protect, adminOnly } = require('../middleware/auth');
+const { protect, allow } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(protect);
@@ -26,7 +26,8 @@ function datesBetween(from, to) {
 // Staff: request leave
 router.post('/', async (req, res) => {
   try {
-    const { type, from, to, reason } = req.body;
+    const { from, to, reason } = req.body;
+    if (!String(reason || '').trim()) return res.status(400).json({ message: 'Please write the reason for your leave' });
     if (!DATE_RE.test(from || '') || !DATE_RE.test(to || '')) {
       return res.status(400).json({ message: 'Valid from and to dates are required' });
     }
@@ -43,7 +44,7 @@ router.post('/', async (req, res) => {
     });
     if (overlap) return res.status(409).json({ message: 'You already have a leave request for these dates' });
 
-    const leave = await Leave.create({ user: req.user._id, type, from, to, reason });
+    const leave = await Leave.create({ user: req.user._id, from, to, reason });
     res.status(201).json(leave);
   } catch (err) {
     res.status(400).json({ message: err.message });
@@ -67,7 +68,7 @@ router.put('/:id/cancel', async (req, res) => {
 });
 
 // Admin: list requests (?status=pending)
-router.get('/', adminOnly, async (req, res) => {
+router.get('/', allow('leaves'), async (req, res) => {
   const filter = req.query.status ? { status: req.query.status } : {};
   const leaves = await Leave.find(filter)
     .populate('user', 'name email department employeeId')
@@ -78,9 +79,12 @@ router.get('/', adminOnly, async (req, res) => {
 });
 
 // Admin: approve or reject  (body: { decision: 'approved' | 'rejected', note? })
-router.put('/:id/review', adminOnly, async (req, res) => {
+router.put('/:id/review', allow('leaves'), async (req, res) => {
   try {
-    const { decision, note } = req.body;
+    const { decision, note, leaveType } = req.body;
+    if (decision === 'approved' && !['annual', 'unpaid'].includes(leaveType)) {
+      return res.status(400).json({ message: 'Choose paid or unpaid leave' });
+    }
     if (!['approved', 'rejected'].includes(decision)) {
       return res.status(400).json({ message: 'decision must be approved or rejected' });
     }
@@ -89,6 +93,7 @@ router.put('/:id/review', adminOnly, async (req, res) => {
     if (leave.status !== 'pending') return res.status(400).json({ message: `Request is already ${leave.status}` });
 
     leave.status = decision;
+    if (decision === 'approved') leave.type = leaveType; // the admin decides paid or unpaid
     leave.reviewedBy = req.user._id;
     leave.reviewedAt = new Date();
     leave.reviewNote = note || '';
@@ -98,11 +103,12 @@ router.put('/:id/review', adminOnly, async (req, res) => {
     if (decision === 'approved') {
       for (const date of datesBetween(leave.from, leave.to)) {
         const existing = await Attendance.findOne({ user: leave.user, date });
-        if (existing?.checkIn) continue;
+        if (existing?.checkIn && !existing.auto) continue; // a real check-in stays; a day the system filled in for an auto-attendance person becomes leave
         const rec = existing || new Attendance({ user: leave.user, date });
+        if (rec.auto) { rec.sessions = []; rec.checkIn = undefined; rec.checkOut = undefined; rec.workedMinutes = 0; rec.auto = false; }
         rec.status = 'leave';
         rec.leaveType = leave.type;
-        rec.note = `Approved ${leave.type} leave`;
+        rec.note = `Approved ${leave.type === 'unpaid' ? 'unpaid' : 'paid'} leave`;
         await rec.save();
       }
     }

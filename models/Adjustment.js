@@ -10,6 +10,9 @@ const adjustmentSchema = new mongoose.Schema(
     // Older entries (before day-based entry) have no date and belong to a pay period key instead:
     // YYYY-MM or YYYY-MM-DD..YYYY-MM-DD (see utils/period.js)
     month: { type: String, default: '', index: true },
+    // repeats every pay month from `month` on; `until` is the last month it is paid (empty = no end)
+    repeat: { type: Boolean, default: false },
+    until: { type: String, default: '' },
     type: { type: String, enum: ['earning', 'deduction'], required: true },
     label: { type: String, required: true, trim: true, maxlength: 60 }, // Overtime, Incentive, Advance ...
     amount: { type: Number, required: true, min: 0.01, max: 100000000 },

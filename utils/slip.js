@@ -56,7 +56,7 @@ function describeBasic(row, currency) {
  *           dayCells: [{ date, mark }]  mark is 1 | 'L' | 'UL' | 'A' | 'Off' | ''
  */
 function drawSlip(ws, ctx) {
-  const { company, title, from, to, currency, row, dayCells, generated } = ctx;
+  const { company, title, from, to, currency, row, dayCells, generated, details = [] } = ctx;
   const COLS = 14;
   ws.columns = Array.from({ length: COLS }, () => ({ width: 6.6 }));
   ws.pageSetup = { orientation: 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true, margins: { left: 0.45, right: 0.45, top: 0.45, bottom: 0.45, header: 0.2, footer: 0.2 } };
@@ -92,10 +92,10 @@ function drawSlip(ws, ctx) {
   gap(10);
 
   // ---- employee
-  const rate = row.payType === 'monthly' ? `${fmt(row.rate)} per month${row.payMethod === 'days' ? ' (by days present)' : ' (fixed)'}` : row.payType === 'daily' ? `${fmt(row.rate)} per day` : `${fmt(row.rate)} per hour`;
+  const rate = fmt(row.rate); // just the amount (the Pay type beside it already says monthly / daily / hourly)
   const info = [
     [['Employee', row.name], ['Pay type', { monthly: 'Monthly', daily: 'Daily', hourly: 'Hourly' }[row.payType]]],
-    [['Employee ID', row.employeeId || '-'], ['Rate', `${currency} ${rate}`]],
+    [['Employee ID', row.employeeId || '-'], ['Basic salary', rate]],
     [['Department', row.department || '-'], ['Joined', ctx.joinDate ? dFull(ctx.joinDate) : '-']],
   ];
   info.forEach(([a, b], i) => {
@@ -137,6 +137,11 @@ function drawSlip(ws, ctx) {
     L: { fill: 'FFEAECFD', color: 'FF3A49C9' },
     UL: { fill: 'FFFFF0D6', color: 'FFB86A00' },
     A: { fill: 'FFFDEAEA', color: 'FFC62B2B' },
+    OT: { fill: 'FFFFF3C4', color: 'FF8A5A00' },
+    '2x': { fill: 'FFDDE3FF', color: 'FF2F2A9E' },
+    '½L': { fill: 'FFEAECFD', color: 'FF3A49C9' },
+    '½UL': { fill: 'FFFFF0D6', color: 'FFB86A00' },
+    '½A': { fill: 'FFFDEAEA', color: 'FFC62B2B' },
     Off: { fill: SOFT, color: MUTED },
     '': { fill: 'FFFFFFFF', color: MUTED },
   };
@@ -151,15 +156,15 @@ function drawSlip(ws, ctx) {
       started = true;
     }
     const c = dow * 2 + 1;
-    const st = markStyle[d.mark] || markStyle[''];
+    const st = markStyle[d.mark === 'Off/P' ? 'Off' : d.mark] || markStyle[''];
     const [, m, dd] = d.date.split('-');
     const label = Number(dd) === 1 || i === 0 ? `${Number(dd)} ${MONTHS[Number(m) - 1]}` : String(Number(dd));
     cell(weekStart, c, c + 1, label, { size: 9, color: MUTED, align: 'center', fill: st.fill, border: { top: thin, left: thin, right: thin } });
     cell(weekStart + 1, c, c + 1, d.mark, { size: 12, bold: true, color: st.color, align: 'center', fill: st.fill, border: { bottom: thin, left: thin, right: thin } });
   });
   r = (started ? weekStart + 2 : r);
-  ws.getRow(r).height = 16;
-  cell(r, 1, 14, '1 = present     L = paid leave     UL = unpaid leave     A = absent     Off = weekend / holiday', { size: 9, color: MUTED, align: 'center' });
+  ws.getRow(r).height = 28;
+  cell(r, 1, 14, '1 = present     L = paid leave     UL = unpaid leave     A = absent     ½L / ½UL / ½A = half day     OT = overtime\n2x = double duty     Off = weekend / holiday     Off/P = present on a day off, OT not approved', { size: 9, color: MUTED, align: 'center', wrap: true });
   r += 1;
   gap(10);
 
@@ -229,7 +234,28 @@ function drawSlip(ws, ctx) {
   gap(12);
   ws.getRow(r).height = 15;
   cell(r, 1, 14, `Generated ${dFull(generated)} - ${company}`, { size: 8.5, color: MUTED, align: 'center' });
+
+  // ---- page 2: every check-in and check-out, and how each check-out was made
+  if (details.length) {
+    ws.getRow(r).addPageBreak();
+    r += 1;
+    const cols = [[1, 3, 'Date'], [4, 5, 'Check in'], [6, 7, 'Check out'], [8, 9, 'Check-out type'], [10, 10, 'Hours'], [11, 14, 'Extra duty']];
+    ws.getRow(r).height = 22;
+    cell(r, 1, 14, `Attendance details  -  ${row.name}`, { size: 13, bold: true, color: 'FFFFFFFF', fill: BRAND, indent: 1 });
+    r += 1;
+    ws.getRow(r).height = 18;
+    cols.forEach(([a, b, label]) => cell(r, a, b, label, { size: 10, bold: true, color: 'FFFFFFFF', fill: INK, align: 'center' }));
+    r += 1;
+    details.forEach((d) => {
+      const values = [d.date ? dFull(d.date) : '', d.in, d.out, d.type, d.hours, d.extra];
+      ws.getRow(r).height = 16;
+      cols.forEach(([a, b], i) => cell(r, a, b, values[i], { size: 10, align: 'center', border: { bottom: thin }, color: i === 3 && d.type === 'Auto' ? 'FFB86A00' : INK }));
+      r += 1;
+    });
+    cell(r, 1, 14, 'Manual = checked out by the employee     Manual (admin) = entered or approved by admin     Auto = closed by the system', { size: 9, color: MUTED, align: 'center' });
+  }
+  ws.pageSetup.fitToHeight = details.length ? 0 : 1; // 0 = as many pages as needed
   ws.pageSetup.printArea = `A1:N${r}`;
 }
 
-module.exports = { drawSlip, amountInWords, MONTHS_LONG };
+module.exports = { drawSlip, amountInWords, MONTHS_LONG, describeBasic };
