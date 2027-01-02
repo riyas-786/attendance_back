@@ -19,6 +19,10 @@ const settingsSchema = new mongoose.Schema(
     payrollStartDay: Number,
     payHoursPerDay: Number,
     monthlyMethod: String,
+    timezone: String,
+    halfDayEnabled: Boolean,
+    holidayOtMultiplier: Number,
+    autoCheckoutEnabled: Boolean,
   },
   { timestamps: true, minimize: false }
 );

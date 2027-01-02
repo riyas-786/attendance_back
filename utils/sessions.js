@@ -26,6 +26,22 @@ function openSession(rec) {
   return last && !last.out ? last : null;
 }
 
+// A finished day with less than this much work in total is marked absent
+const MIN_WORKED_MINUTES = 60;
+
+// rec.shortFrom remembers 'present' / 'late' so that a later check-in, or corrected times, brings the day back
+function applyShortDay(rec) {
+  if (rec.shortFrom) {
+    if (rec.status === 'absent') rec.status = rec.shortFrom;
+    rec.shortFrom = '';
+  }
+  const closed = rec.sessions.length > 0 && rec.sessions.every((x) => x.out);
+  if (closed && !rec.halfDay && ['present', 'late'].includes(rec.status) && rec.workedMinutes < MIN_WORKED_MINUTES) {
+    rec.shortFrom = rec.status;
+    rec.status = 'absent';
+  }
+}
+
 // Keep the day's summary fields in step with the sessions
 function recompute(rec) {
   const s = rec.sessions;
@@ -33,6 +49,7 @@ function recompute(rec) {
     rec.checkIn = undefined;
     rec.checkOut = undefined;
     rec.workedMinutes = 0;
+    applyShortDay(rec);
     return rec;
   }
   const first = s[0];
@@ -43,6 +60,7 @@ function recompute(rec) {
   rec.inMethod = first.inMethod || 'button';
   rec.outLocation = last.out ? plain(last.outLocation) : undefined;
   rec.workedMinutes = s.reduce((t, x) => (x.out ? t + Math.max(0, Math.round((x.out - x.in) / 60000)) : t), 0);
+  applyShortDay(rec);
   return rec;
 }
 
@@ -56,9 +74,12 @@ function secondsToWait(rec, now = new Date()) {
 
 // Read-only list of {in, out} for reports (works for old and new records)
 function listSessions(rec) {
-  if (rec.sessions && rec.sessions.length) return rec.sessions.map((x) => ({ in: x.in, out: x.out }));
+  if (rec.sessions && rec.sessions.length) return rec.sessions.map((x) => ({ in: x.in, out: x.out, outMethod: x.outMethod }));
   return rec.checkIn ? [{ in: rec.checkIn, out: rec.checkOut }] : [];
 }
+
+// A check-out the system made because the person forgot (not the scheduled one of an "auto attendance" person)
+const hasAutoCheckout = (rec) => (rec.sessions || []).some((x) => x.outMethod === 'auto' && x.inMethod !== 'auto');
 
 // Like listSessions, plus where each check-in/out happened
 function detailSessions(rec) {
@@ -83,5 +104,5 @@ const mapUrl = (loc) =>
 
 module.exports = {
   MAX_SESSIONS_PER_DAY, MIN_SECONDS_BETWEEN_ACTIONS, normalize, openSession, recompute, secondsToWait,
-  listSessions, detailSessions, placeText, mapUrl, plain,
+  listSessions, detailSessions, placeText, mapUrl, plain, hasAutoCheckout,
 };
